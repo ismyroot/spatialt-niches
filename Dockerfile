@@ -4,8 +4,9 @@
 #
 # 基础层：spatialt-base（须先构建并推送 spatialt-base:V1）
 #
-# 安装顺序：SeuratWrappers（RunALRA）→ SeuratData → NICHES
-# NICHES 官方仓库：msraredon/NICHES；ref 锁定为 v1.2.4（2026-01 release）
+# 注意：seurat-wrappers 的 DESCRIPTION 含大量 Remotes（liger/velocyto/Banksy 等），
+#       dependencies=TRUE 会在 Quay 构建时拉取整棵可选依赖树并频繁 Bioconductor 超时。
+#       本镜像仅需要 RunALRA，因此 GitHub 包一律 dependencies=FALSE，Imports 手动预装。
 #
 # 构建示例：
 #   cd /home/ubuntu/zhaoyiran/TOOL-Dockerfile/SpatialT/spatialT-niches
@@ -31,21 +32,25 @@ ENV LC_ALL=C.UTF-8
 ARG R_INSTALL_NCPUS=4
 ENV R_INSTALL_NCPUS=${R_INSTALL_NCPUS}
 
-# 分步安装，减轻单次 RUN 超时风险（与 scRNA-Bioc 策略一致）
+# 预装 SeuratWrappers / NICHES 的 Imports（不触发 seurat-wrappers Remotes 树）
 RUN R -e "nc <- suppressWarnings(as.integer(Sys.getenv('R_INSTALL_NCPUS', '4'))); \
   nc <- if (is.na(nc) || nc < 1L) 1L else nc; \
-  options(Ncpus = nc, repos = BiocManager::repositories()); \
-  remotes::install_github('satijalab/seurat-wrappers', upgrade = 'never', dependencies = TRUE)"
+  options(Ncpus = nc, timeout = 600, repos = c(CRAN = 'https://cloud.r-project.org')); \
+  install.packages(c('rsvd', 'ggrepel', 'plotrix', 'gtools', 'permute', 'abind', 'circlize'), ask = FALSE); \
+  install.packages('https://cran.r-project.org/src/contrib/Archive/BisRNA/BisRNA_0.2.2.tar.gz', repos = NULL, type = 'source', ask = FALSE); \
+  BiocManager::install('OmnipathR', ask = FALSE, update = FALSE, Ncpus = 1L)"
 
-RUN R -e "nc <- suppressWarnings(as.integer(Sys.getenv('R_INSTALL_NCPUS', '4'))); \
-  nc <- if (is.na(nc) || nc < 1L) 1L else nc; \
-  options(Ncpus = nc, repos = BiocManager::repositories()); \
-  remotes::install_github('satijalab/seurat-data', upgrade = 'never', dependencies = TRUE)"
+# SeuratWrappers：仅 RunALRA，禁止 dependencies=TRUE 以免安装 velocyto/liger/Banksy 等
+RUN R -e "options(timeout = 600, repos = BiocManager::repositories()); \
+  remotes::install_github('satijalab/seurat-wrappers', upgrade = 'never', dependencies = FALSE)"
 
-RUN R -e "nc <- suppressWarnings(as.integer(Sys.getenv('R_INSTALL_NCPUS', '4'))); \
-  nc <- if (is.na(nc) || nc < 1L) 1L else nc; \
-  options(Ncpus = nc, repos = BiocManager::repositories()); \
-  remotes::install_github('msraredon/NICHES', ref = 'v1.2.4', upgrade = 'never', dependencies = TRUE)"
+# SeuratData：qmd 有 library()，不装示例数据集
+RUN R -e "options(timeout = 600, repos = BiocManager::repositories()); \
+  remotes::install_github('satijalab/seurat-data', upgrade = 'never', dependencies = FALSE)"
+
+# NICHES：Imports 已预装，避免再次解析重型 Suggests/Remotes
+RUN R -e "options(timeout = 600, repos = BiocManager::repositories()); \
+  remotes::install_github('msraredon/NICHES', ref = 'v1.2.4', upgrade = 'never', dependencies = FALSE)"
 
 RUN R -e "\
   suppressPackageStartupMessages({\
